@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/gob"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -94,17 +95,34 @@ func clientPrefix(clientID string) []byte {
 	return []byte(clientID + "\x00")
 }
 
-func encodeGob(v any) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := gob.NewEncoder(&buf).Encode(v); err != nil {
-		return nil, fmt.Errorf("error gob-encoding value: %w", err)
+func encodeValue(v any) ([]byte, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("error json-encoding value: %w", err)
 	}
-	return buf.Bytes(), nil
+	return data, nil
 }
 
-func decodeGob(data []byte, v any) error {
+func decodeValue(data []byte, v any) error {
+	if json.Unmarshal(data, v) == nil {
+		return nil
+	}
 	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(v); err != nil {
-		return fmt.Errorf("error gob-decoding value: %w", err)
+		return fmt.Errorf("error decoding value: %w", err)
+	}
+	return nil
+}
+
+func decodeEntity(data []byte, entity *SyncEntity) error {
+	if err := decodeValue(data, entity); err != nil {
+		return err
+	}
+	// Gob-encoded records written before the switch to JSON lost every pointer-to-false.
+	if entity.Deleted == nil {
+		entity.Deleted = new(bool)
+	}
+	if entity.Folder == nil {
+		entity.Folder = new(bool)
 	}
 	return nil
 }
@@ -131,7 +149,7 @@ func (b *Bolt) InsertSyncEntity(_ context.Context, entity *SyncEntity) (bool, er
 			}
 		}
 
-		av, err := encodeGob(entity)
+		av, err := encodeValue(entity)
 		if err != nil {
 			return err
 		}
@@ -178,7 +196,7 @@ func (b *Bolt) InsertSyncEntitiesWithServerTags(_ context.Context, entities []*S
 				return fmt.Errorf("error writing server tag item: %w", err)
 			}
 
-			av, err := encodeGob(entity)
+			av, err := encodeValue(entity)
 			if err != nil {
 				return err
 			}
@@ -219,7 +237,7 @@ func (b *Bolt) UpdateSyncEntity(
 		}
 
 		oldEntity := &SyncEntity{}
-		if err := decodeGob(raw, oldEntity); err != nil {
+		if err := decodeEntity(raw, oldEntity); err != nil {
 			return err
 		}
 
@@ -286,7 +304,7 @@ func (b *Bolt) UpdateSyncEntity(
 			return fmt.Errorf("error writing type-mtime index entry: %w", err)
 		}
 
-		av, err := encodeGob(&merged)
+		av, err := encodeValue(&merged)
 		if err != nil {
 			return err
 		}
@@ -338,7 +356,7 @@ func (b *Bolt) GetUpdatesForType(
 				continue
 			}
 			var entity SyncEntity
-			if err := decodeGob(raw, &entity); err != nil {
+			if err := decodeEntity(raw, &entity); err != nil {
 				return err
 			}
 
@@ -401,7 +419,7 @@ func (b *Bolt) GetClientItemCount(_ context.Context, clientID string) (*ClientIt
 		if raw == nil {
 			return nil
 		}
-		return decodeGob(raw, counts)
+		return decodeValue(raw, counts)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("error getting client item count: %w", err)
@@ -444,7 +462,7 @@ func (b *Bolt) UpdateClientItemCount(
 	counts.HistoryItemCountPeriod4 += newHistoryItemCount
 	counts.ItemCount += newNormalItemCount
 
-	av, err := encodeGob(counts)
+	av, err := encodeValue(counts)
 	if err != nil {
 		return err
 	}
@@ -477,7 +495,7 @@ func (b *Bolt) ClearServerData(_ context.Context, clientID string) ([]SyncEntity
 		var keysToDelete [][]byte
 		for k, v := ec.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = ec.Next() {
 			var entity SyncEntity
-			if err := decodeGob(v, &entity); err != nil {
+			if err := decodeEntity(v, &entity); err != nil {
 				return err
 			}
 			deleted = append(deleted, entity)

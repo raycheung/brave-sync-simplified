@@ -63,6 +63,20 @@ func (suite *BoltTestSuite) TestInsertAndHasItem() {
 	suite.True(conflict)
 }
 
+func (suite *BoltTestSuite) TestRoundTripKeepsFalsePointers() {
+	ctx := context.Background()
+	_, err := suite.db.InsertSyncEntity(ctx, newEntity("client1", "item1", 100, 1000))
+	suite.Require().NoError(err)
+
+	_, entities, err := suite.db.GetUpdatesForType(ctx, 100, 0, true, "client1", 10)
+	suite.Require().NoError(err)
+	suite.Require().Len(entities, 1)
+	suite.Require().NotNil(entities[0].Deleted)
+	suite.False(*entities[0].Deleted)
+	suite.Require().NotNil(entities[0].Folder)
+	suite.False(*entities[0].Folder)
+}
+
 func (suite *BoltTestSuite) TestUpdateSyncEntityConflictOnVersionMismatch() {
 	ctx := context.Background()
 	entity := newEntity("client1", "item1", 100, 1000)
