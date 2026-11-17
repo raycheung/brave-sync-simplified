@@ -48,11 +48,12 @@ func handleGetUpdatesRequest(
 	if isNewClient {
 		// Reject the request if client has >= 50 devices in the chain.
 		activeDevices := 0
+		deviceToken := int64(0)
 		for {
 			hasChangesRemaining, syncEntities, err := db.GetUpdatesForType(
 				ctx,
 				deviceInfoTypeID,
-				0,
+				deviceToken,
 				false,
 				clientID,
 				maxGUBatchSize,
@@ -77,9 +78,10 @@ func handleGetUpdatesRequest(
 			}
 
 			// Run until all device records are checked.
-			if !hasChangesRemaining {
+			if !hasChangesRemaining || len(syncEntities) == 0 {
 				break
 			}
+			deviceToken = *syncEntities[len(syncEntities)-1].Mtime
 		}
 
 		// Insert initial records if needed.
