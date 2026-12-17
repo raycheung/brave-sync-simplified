@@ -2,8 +2,10 @@ package datastore_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/stretchr/testify/suite"
@@ -228,6 +230,30 @@ func (suite *BoltTestSuite) TestClearServerDataAndDisableSyncChain() {
 	counts, err = suite.db.GetClientItemCount(ctx, "client1")
 	suite.Require().NoError(err)
 	suite.Equal(0, counts.ItemCount)
+}
+
+func newExpiringEntity(id string, mtime, expirationTime int64) *datastore.SyncEntity {
+	entity := newEntity("client1", id, datastore.HistoryTypeID, mtime)
+	entity.ExpirationTime = aws.Int64(expirationTime)
+	return entity
+}
+
+func (suite *BoltTestSuite) TestGetUpdatesForTypeSkipsPastExpiredPage() {
+	ctx := context.Background()
+	past := time.Now().Unix() - 60
+	future := time.Now().Unix() + 3600
+	for i := range 5 {
+		_, err := suite.db.InsertSyncEntity(ctx, newExpiringEntity(fmt.Sprintf("old%d", i), int64(1000+i), past))
+		suite.Require().NoError(err)
+	}
+	_, err := suite.db.InsertSyncEntity(ctx, newExpiringEntity("live", 2000, future))
+	suite.Require().NoError(err)
+
+	hasMore, entities, err := suite.db.GetUpdatesForType(ctx, datastore.HistoryTypeID, 0, true, "client1", 3)
+	suite.Require().NoError(err)
+	suite.False(hasMore)
+	suite.Require().Len(entities, 1)
+	suite.Equal("live", entities[0].ID)
 }
 
 func TestBoltTestSuite(t *testing.T) {

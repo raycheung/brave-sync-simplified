@@ -66,6 +66,10 @@ func NewBolt() (*Bolt, error) {
 	return &Bolt{db: db}, nil
 }
 
+func isExpired(entity *SyncEntity, now int64) bool {
+	return entity.ExpirationTime != nil && *entity.ExpirationTime > 0 && *entity.ExpirationTime < now
+}
+
 // entityKey is the primary key for a sync entity: ClientID + ID, matching
 // the (ClientID, ID) primary key used by the DynamoDB implementation.
 func entityKey(clientID, id string) []byte {
@@ -342,15 +346,10 @@ func (b *Bolt) GetUpdatesForType(
 		prefix := typeMtimePrefix(clientID, dataType)
 		start := typeMtimeKey(clientID, dataType, clientToken+1, "")
 
+		now := time.Now().Unix()
 		c := typeMtime.Cursor()
 		scanned := 0
 		for k, v := c.Seek(start); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
-			if scanned >= maxSize {
-				hasChangesRemaining = true
-				break
-			}
-			scanned++
-
 			raw := entities.Get(entityKey(clientID, string(v)))
 			if raw == nil {
 				continue
@@ -360,11 +359,17 @@ func (b *Bolt) GetUpdatesForType(
 				return err
 			}
 
-			if !fetchFolders && entity.Folder != nil && *entity.Folder {
+			// Counting expired rows toward maxSize can yield an empty page with changes remaining.
+			if isExpired(&entity, now) {
 				continue
 			}
-			if entity.ExpirationTime != nil && *entity.ExpirationTime > 0 &&
-				*entity.ExpirationTime < time.Now().Unix() {
+			if scanned >= maxSize {
+				hasChangesRemaining = true
+				break
+			}
+			scanned++
+
+			if !fetchFolders && entity.Folder != nil && *entity.Folder {
 				continue
 			}
 
