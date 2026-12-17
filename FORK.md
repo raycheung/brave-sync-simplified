@@ -23,6 +23,12 @@ an alternative storage backend alongside the existing one.
   `datastore/bolt.go`, implementing the same `datastore.Datastore` interface
   `datastore/dynamo.go` implements. Configured via `BOLT_PATH` (default
   `/data/brave-sync.db`); the parent directory is created automatically if missing.
+- **Expiry**: DynamoDB deletes expired history/history-delete-directive rows via its
+  TTL; bbolt has no TTL, so `Bolt` purges rows whose `ExpirationTime` has passed itself
+  (`PurgeExpired`, run when the database opens and hourly after that). As with DynamoDB's
+  TTL, tag items are left alone. `GetUpdatesForType` also skips expired rows without
+  counting them toward the page size, so rows that haven't been purged yet can't produce
+  an empty page that still reports changes remaining.
 - **Cache**: added [go-cache](https://github.com/patrickmn/go-cache), an in-process TTL
   cache, as an alternative to Redis. New file: `cache/memcache.go`, implementing the same
   `cache.RedisClient` interface `cache/redis.go` implements.
@@ -38,8 +44,8 @@ an alternative storage backend alongside the existing one.
   Don't "clean up" this apparently-dead code — that's the point of it being there.
 - **Added**: `datastore/bolt_test.go`, a unit test suite exercising `Bolt` directly
   (insert/conflict, optimistic-concurrency update, mtime-ordered pagination, folder
-  filtering, tag uniqueness, item counts, clear-server-data, disabled-chain marker
-  survival).
+  filtering, expired-row skipping and purging, tag uniqueness, item counts,
+  clear-server-data, disabled-chain marker survival).
 - `go.mod`: added `go.etcd.io/bbolt` and `github.com/patrickmn/go-cache`. Nothing removed
   — the DynamoDB/Redis dependencies stay, since `dynamo.go`/`redis.go` still need them.
 
