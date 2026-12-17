@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -63,11 +65,64 @@ func NewBolt() (*Bolt, error) {
 		return nil, err
 	}
 
-	return &Bolt{db: db}, nil
+	b := &Bolt{db: db}
+	if _, err := b.PurgeExpired(time.Now().Unix()); err != nil {
+		return nil, err
+	}
+	go func() {
+		for {
+			time.Sleep(time.Hour)
+			if _, err := b.PurgeExpired(time.Now().Unix()); errors.Is(err, bolt.ErrDatabaseNotOpen) {
+				return
+			} else if err != nil {
+				log.Error().Err(err).Msg("bbolt expired-entity purge failed")
+			}
+		}
+	}()
+	return b, nil
 }
 
 func isExpired(entity *SyncEntity, now int64) bool {
 	return entity.ExpirationTime != nil && *entity.ExpirationTime > 0 && *entity.ExpirationTime < now
+}
+
+// PurgeExpired deletes entities that expired before now, standing in for DynamoDB's TTL.
+func (b *Bolt) PurgeExpired(now int64) (int, error) {
+	purged := 0
+	err := b.db.Update(func(tx *bolt.Tx) error {
+		entities := tx.Bucket([]byte(entitiesBucketName))
+		typeMtime := tx.Bucket([]byte(typeMtimeBucketName))
+
+		var expiredKeys [][]byte
+		err := entities.ForEach(func(k, v []byte) error {
+			var entity SyncEntity
+			if err := decodeEntity(v, &entity); err != nil {
+				return err
+			}
+			if !isExpired(&entity, now) {
+				return nil
+			}
+			expiredKeys = append(expiredKeys, append([]byte{}, k...))
+			if entity.DataType == nil || entity.Mtime == nil {
+				return nil
+			}
+			return typeMtime.Delete(typeMtimeKey(entity.ClientID, *entity.DataType, *entity.Mtime, entity.ID))
+		})
+		if err != nil {
+			return err
+		}
+		for _, k := range expiredKeys {
+			if err := entities.Delete(k); err != nil {
+				return err
+			}
+		}
+		purged = len(expiredKeys)
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("error purging expired sync entities: %w", err)
+	}
+	return purged, nil
 }
 
 // entityKey is the primary key for a sync entity: ClientID + ID, matching

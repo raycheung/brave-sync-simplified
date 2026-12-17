@@ -256,6 +256,34 @@ func (suite *BoltTestSuite) TestGetUpdatesForTypeSkipsPastExpiredPage() {
 	suite.Equal("live", entities[0].ID)
 }
 
+func (suite *BoltTestSuite) TestPurgeExpired() {
+	ctx := context.Background()
+	now := time.Now().Unix()
+	_, err := suite.db.InsertSyncEntity(ctx, newExpiringEntity("old", 1000, now-60))
+	suite.Require().NoError(err)
+	_, err = suite.db.InsertSyncEntity(ctx, newExpiringEntity("live", 2000, now+3600))
+	suite.Require().NoError(err)
+	_, err = suite.db.InsertSyncEntity(ctx, newEntity("client1", "bookmark", 100, 3000))
+	suite.Require().NoError(err)
+
+	purged, err := suite.db.PurgeExpired(now)
+	suite.Require().NoError(err)
+	suite.Equal(1, purged)
+
+	has, err := suite.db.HasItem(ctx, "client1", "old")
+	suite.Require().NoError(err)
+	suite.False(has)
+	for _, id := range []string{"live", "bookmark"} {
+		has, err = suite.db.HasItem(ctx, "client1", id)
+		suite.Require().NoError(err)
+		suite.True(has, id)
+	}
+
+	purged, err = suite.db.PurgeExpired(now)
+	suite.Require().NoError(err)
+	suite.Equal(0, purged)
+}
+
 func TestBoltTestSuite(t *testing.T) {
 	suite.Run(t, new(BoltTestSuite))
 }
